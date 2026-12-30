@@ -4,3 +4,4 @@ itslearningdl
 .itslearning-token.json
 dist/
 .DS_Store
+library/
