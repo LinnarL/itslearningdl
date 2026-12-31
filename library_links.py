@@ -135,8 +135,8 @@ def save_file(r, folder):
     with open(p, "wb") as f:
         for chunk in r.iter_content(1 << 20):
             size += len(chunk)
-            if size > 1_500_000_000:
-                raise ValueError("Larger than 1.5 GB")
+            if size > 10_000_000_000:
+                raise ValueError("Larger than 10 GB")
             f.write(chunk)
     want = r.headers.get("Content-Length")
     if want and not r.headers.get("Content-Encoding") and int(want) != size:
