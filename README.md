@@ -66,6 +66,9 @@ pages, my hand-ins, and other students' work. File names are `topic - title`. In
 Names and topics chosen by hand are in `library/.cache/names.json`, by the first 8 characters of the file's SHA-256.
 Change them there and build again. Files not listed get a tidied version of their own name.
 
+Map data (shapefiles, geodatabases, rasters) only opens with all its parts and original names, so each exercise's map data is
+kept together in one zip, `… (map data).zip`. Unzip it before opening it in a GIS program.
+
 Only what opens without a login is saved. The rest stay as links in the overview, with the reason.
 
 `library/` is rebuilt from scratch each time, so don't keep your own notes in it. `out/` is never changed.

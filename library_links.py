@@ -9,7 +9,7 @@ Internet Archive. Only what opens without a login is saved; the rest stay as lin
 Finished items are skipped, so run it again to resume or retry. Then run library_build.py.
 """
 import hashlib, json, re, shutil, subprocess, sys, tempfile, threading, time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlparse
 
@@ -286,8 +286,9 @@ def main():
     client = Client()
     print(f"{len(items)} links", flush=True)
     failed = []
-    with ThreadPoolExecutor(6) as pool:
-        for i, r in enumerate(pool.map(lambda x: download(client, x), items), 1):
+    with ThreadPoolExecutor(6) as pool, ThreadPoolExecutor(1) as youtube:
+        jobs = [(youtube if "youtu" in x["url"] else pool).submit(download, client, x) for x in items]
+        for i, r in enumerate((j.result() for j in as_completed(jobs)), 1):
             if r["error"]:
                 failed.append(r["error"])
             if i % 50 == 0:

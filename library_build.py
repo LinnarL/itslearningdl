@@ -69,6 +69,8 @@ RULES = [
     (EXAM, r"exempelfrågor|concepts for exam|nationella prov|\bnp åk|delprov|bedö?m\w*anvisning"),
     (SEMI, r"\bws[ -_]?\d?\b|wksp|_ws_|övning|worksheet|instruktion|instruction|rollspel|drama|\bpm\b|sample_paper|template|analys av översiktsplan"),
     (LECT, r"\blect?\b|\bförel\b|introduktion|introduction_|^vf ?\d|quant methods|\bppt\b|föreläsning|lecture|åhörarkopi|\.pptx?$|\.key$|inspelad|recording|\.(mp4|mov|m4v|mp3|m4a)$"),
+    (LECT, r"^slides\b|\.wav$"),
+    (SEMI, r"\.(py|ipynb|km[lz])$"),
     (READ, r"^(?!filmer|karta|planering|kurs|geo|schema|grupp|vt|ht|lektion|exempel)[A-ZÅÄÖ][\w&,. \-]{2,45}?[ _(]+\(?(19|20)\d\d\b|läsanvisning|ordlista|\bchs?\b|excerpt|hardin|\bsna[ _]|compendium"),
     (READ, r"litteratur|literature|artikl|article|reading|kurslitt|texter|\btext\b|\(\d{4}\)|chapter|kapitel|poem|novel|short stor"),
     (SEMI, r"seminar|övning|workshop|exercise|worksheet|laboration|\blab\b|fält|field|uppgift|task|gruppuppg|excursion|exkursion|discussion|tutorial|gis"),
@@ -203,7 +205,10 @@ def real_ext(p):
 def clean_url(u):
     u = (u or "").split("</")[0]
     u = re.sub(r"[\x00-\x20\x7f-\x9f\ufffe\uffff]", "", html.unescape(u or "")).rstrip(".,;)")
-    q = parse_qs(urlparse(u).query)
+    try:
+        q = parse_qs(urlparse(u).query)
+    except ValueError:  # broken address in a document, e.g. an unmatched [
+        return ""
     if "oembeditslearning.com" in u:
         u = q.get("Url", [u])[0]
     if "facebook.com/l.php" in u or "google.com/url" in u:
@@ -492,6 +497,41 @@ def nearly_equal(a, b):
     return same >= 36
 
 
+MAP_DATA = re.compile(r"(?i)\.(shp|gdbtable|adf|hdr|enp)$")
+OWN_FILE = re.compile(r"(?i)\.(pdf|docx?|pptx?|pptm|xlsx?|url|html?|mp4|mov|m4a|mp3|wav|zip|7z|py|ipynb|r|jpe?g|png|km[lz])$")
+
+
+def bundle_map_data():
+    """Zip the map data of each exercise: shapefiles and geodatabases only open with all their parts and original names."""
+    folders = defaultdict(list)
+    for f in files:
+        if f["cat"] not in (MINE, STUD):
+            folders[f["course"], tuple(f["path"])].append(f)
+    has_text = {k for k, fs in folders.items() if any(re.search(r"(?i)\.(pdf|docx?|pptx?)$", f["src"].name) for f in fs)}
+    sets = defaultdict(list)
+    for (cid, path), fs in folders.items():
+        n = next((n for n in range(len(path), 0, -1) if (cid, path[:n]) in has_text), len(path))
+        sets[cid, path[:n]] += [f for f in fs if not OWN_FILE.search(f["src"].name)]
+    for (cid, path), fs in sets.items():
+        if not any(MAP_DATA.search(f["src"].name) for f in fs):
+            continue
+        # the downloader adds .bin to files without an extension; geodatabases need the bare names back
+        parts = {re.sub(r"(\.gdb/(gdb|timestamps))\.bin$", r"\1", "/".join([*f["path"][len(path):], f["src"].name])): f["src"] for f in fs}
+        key = hashlib.sha256(repr(sorted((n, p.stat().st_size) for n, p in parts.items())).encode()).hexdigest()[:16]
+        (CACHE / "made").mkdir(exist_ok=True)
+        made = CACHE / "made" / f"data-{key}.zip"
+        if not made.exists():
+            tmp = made.with_suffix(".tmp")
+            with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=1, strict_timestamps=False) as z:
+                for n, p in sorted(parts.items()):
+                    z.write(p, n)
+            tmp.rename(made)
+        gone = {id(f) for f in fs}
+        files[:] = [f for f in files if id(f) not in gone]
+        title = f"{cleaned(path[-1])} (map data)"
+        add_file(cid, title, list(path), {"path": str(made.relative_to(CACHE)), "name": title + ".zip"}, f"{len(parts)} files. Unzip before opening in a GIS program.", cat=SEMI)
+
+
 def is_key(f):
     return bool(re.search(r"(?i)facit|\bkey\b|_key|answer|lösning", " / ".join([*f["path"], f["name"]])))
 
@@ -544,7 +584,7 @@ def name_files():
             x["topic"] = topic_of(x, votes)
         x["topic"] = "" if GENERAL.match(x["topic"]) else CHOSEN.get("topics", {}).get(x["topic"], x["topic"])
         if "name" in x:
-            title = cleaned(x["name"])
+            title = cleaned(x["name"].removesuffix(ext_of(x)))
             topic = "" if x["topic"].lower() in title.lower() else x["topic"]
             x["name"] = safe(" - ".join(filter(None, [topic, title]))) + ext_of(x)
 
@@ -975,6 +1015,7 @@ def main():
     for d in ("links", "text", "doclinks", "fulltext"):
         (CACHE / d).mkdir(exist_ok=True)
     collect()
+    bundle_map_data()
     merged = merge_links()
     print(f"{len(files)} files, {len(merged)} links; checking links…", flush=True)
     with ThreadPoolExecutor(24) as pool:
